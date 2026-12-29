@@ -1,0 +1,33 @@
+# Python / 运行环境
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# 凭证与隐私（提交前务必确认无此类文件）
+.env
+.env.*
+*.key
+*.pem
+*.token
+cookies.txt
+*_PAT*
+*_secret*
+
+# 本地缓存、模型权重与压缩包
+node_modules/
+outputs/_demo_selfcheck/
+outputs/*.joblib
+outputs/*.pkl
+*.zip
+*.7z
+*.rar
+
+# 盲测答案在人工打分结束前不进仓库，防止提前泄题
+outputs/blind_test_20_答案对照.csv
+
+# 系统文件
+.DS_Store
+Thumbs.db
+desktop.ini
