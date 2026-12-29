@@ -26,7 +26,7 @@ streamlit run app.py     # 可选交互页面
 
 ## 数据怎么放
 
-目前已完成公众号 300 条（收集人：王茗馨），保存在 `data/titles_公众号.csv`，采集与清洗日志见 `data/raw_fetch/采集日志_公众号.md`，可复跑的解析/清洗脚本为 `src/collect_wechat.py` 与 `src/build_dataset.py`。补采微博、小红书各 300 条后，把三平台合并另存为 `data/titles.csv`（UTF-8，列名见 `data/titles_template.csv`）：
+目前已完成公众号 300 条（收集人：王茗馨），保存在 `data/公众号.csv`，采集与清洗日志见 `data/raw_fetch/采集日志_公众号.md`，可复跑的解析/清洗脚本为 `src/collect_wechat.py` 与 `src/build_dataset.py`。补采微博、小红书各 300 条后，把三平台合并另存为 `data/titles.csv`（UTF-8，列名见 `data/titles_template.csv`）：
 
 `sample_id, news_id, platform, title, publish_date, topic, source_note, collector`
 
@@ -69,6 +69,17 @@ streamlit run app.py     # 可选交互页面
 ## 错例复核
 
 `outputs/错例清单_待人工复核.csv` 列出锁死测试集全部误判及结构线索。人工抽查至少 20 条，在「人工复核错因分类」列归纳原因（例如跨平台同文案、口语与悬念词混用、娱乐热点词压过平台风格词），再据此写报告的典型错例与边界清单。
+
+## GitHub 仓库一键搭建
+
+本地已按 `main`（代码骨架）和 `data/wechat-300`（公众号 300 条数据）拆成两个真实提交。在自己终端跑：
+
+```bash
+python src/github_setup.py
+python src/github_setup.py --collaborators 组员用户名1,组员用户名2   # 同时邀请组员获得 Write 权限
+```
+
+终端会提示输入 classic PAT（https://github.com/settings/tokens/new，勾选 `repo`），不回显、不写入任何文件。脚本会在 `Mingxing-bigdata` 下创建公开仓库 `headline-platform-classifier`，推送这两个提交，建立 4 个真实 Issue 和王茗馨名下关联 Issue #1 的数据 PR #1，并按参数向组员发协作者邀请。组员接受邀请后怎么建分支、提 PR、互审，见 `docs/组员上手.md`；流转规则见 `CONTRIBUTING.md`。
 
 ## 提交与协作要求
 

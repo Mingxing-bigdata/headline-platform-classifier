@@ -5,7 +5,7 @@
   - 元宝搜索抓取结果文件（可通过 --fetch-files 显式传入）
 
 输出：
-  - data/titles_公众号.csv（300 条，字段与作业要求一致，collector=王茗馨）
+  - data/公众号.csv（300 条，字段与作业要求一致，collector=王茗馨）
   - data/raw_fetch/采集日志_公众号.md（可核查的采集与清洗记录）
 """
 
@@ -122,7 +122,7 @@ def main():
         "collector": "王茗馨",
     } for i, r in enumerate(kept)])
 
-    dst = ROOT / "data" / "titles_公众号.csv"
+    dst = ROOT / "data" / "公众号.csv"
     out.to_csv(dst, index=False, encoding="utf-8-sig")
 
     lines = [
