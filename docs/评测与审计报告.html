@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>评测与审计报告</title>
+<style>
+@page { size: A4; margin: 17mm 16mm; }
+* { box-sizing: border-box; }
+body {
+  font-family: "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  font-size: 10pt; line-height: 1.62; color: #222;
+  margin: 0;
+}
+h1 { font-family: "Noto Serif SC", "SimSun", serif; font-size: 20pt; margin: 0 0 4px; letter-spacing: 1px; color: #16283b; }
+h2 { font-family: "Noto Serif SC", "SimSun", serif; font-size: 12.5pt; margin: 18px 0 7px; padding-bottom: 4px; border-bottom: 1px solid #c8d0d8; color: #16283b; }
+h3 { font-size: 10.5pt; margin: 11px 0 4px; color: #1f3b57; }
+p { margin: 5px 0; }
+.sub { color: #5a6672; font-size: 9pt; margin-bottom: 14px; }
+.lead { background: #f3f6f9; border-left: 3px solid #1f3b57; padding: 9px 12px; margin: 10px 0 14px; }
+table { width: 100%; border-collapse: collapse; margin: 7px 0 10px; font-size: 9pt; }
+th, td { border: 1px solid #cfd6dd; padding: 4px 6px; text-align: left; vertical-align: top; }
+th { background: #eef2f6; font-weight: 600; color: #1f3b57; }
+td.num, th.num { text-align: center; white-space: nowrap; }
+tr:nth-child(even) td { background: #fafbfc; }
+ul, ol { margin: 5px 0 8px; padding-left: 20px; }
+li { margin: 3px 0; }
+code { font-family: Consolas, "Courier New", monospace; font-size: 8.8pt; background: #f1f3f5; padding: 1px 4px; border-radius: 2px; }
+.note { font-size: 8.8pt; color: #5a6672; }
+.pending { border: 1px dashed #9aa7b4; background: #fbfcfd; padding: 9px 12px; margin: 8px 0; }
+.sec { page-break-inside: avoid; }
+hr { border: 0; border-top: 1px solid #dbe1e7; margin: 14px 0; }
+</style>
+</head>
+<body>
+
+<h1>标题判平台分类器：评测与审计报告</h1>
+<div class="sub">《大数据与人工智能》课程实践 · 组号 [待填] · 王茗馨 / 丽莎 / 步文萱 · 2026-12-30</div>
+
+<div class="lead">
+用 900 条真实标题训练一个三分类模型，输入一条标题，判断它更像发在公众号、微博还是小红书，并指出与目标平台常见写法的偏离。按 <code>news_id</code> 分组切出 180 条锁死测试集，最终方案「仅标题文本 char 2–4 gram + 逻辑回归」在测试集上 Macro-F1 为 <b>0.9115</b>，最笨基线为 0.1516。三档阶梯对照、混淆矩阵、分组审计、20 条错例清单与 20 条盲测模板均已生成；<b>错因人工归类、盲测打分与时间戳凭证须现场完成后补入，本报告不为这两项编造数字。</b>
+</div>
+
+<h2>一、任务口径与数据边界</h2>
+<p>分析单元是一行对应一条在某平台实际发布的标题。公众号 300 条由王茗馨从腾讯元宝微信文章公开检索页按 16 个娱乐向关键词采集，微博 300 条由丽莎采集，小红书 300 条由步文萱采集。三平台各自独立采样，900 行对应 900 个互不相同的 <code>news_id</code>（N / WB / XHS 三套前缀），<b>不是</b>「同一条新闻在三个平台各抄一条」。因此本实验检验的是「从标题写法判断所属平台」，不能据此声称验证了「同一新闻跨平台改标题」的一致性。这一点在答辩和学习通填报时统一口径。</p>
+<p>标签 <code>y</code> 是标题实际发布的平台，属于发布时元数据，不是点赞、阅读、转发等传播表现，所以作业里「相对同账号历史中位数倍率打标、剔除未满稳定观察窗」的规则在本选题不适用。<code>X</code> 只含标题文本和从标题现算的发布前信息，没有任何发布后字段；<code>src/model.py</code> 的列名拦截会在读到点赞/阅读/转发等列时直接报错中断。</p>
+<p>题材与时间分布存在不一致，这是本次采样必须交代的混杂：公众号 300 条全为娱乐且集中在 2026 年 12 月；微博娱乐 270 条加非娱乐 30 条，跨 2020–2026；小红书分散在 8 类题材、娱乐仅 31 条，218 条日期只有月日或相对显示，已留空不猜年份。模型可能借题材词而非平台写法做判断，所以下面的分组审计单列题材维度。</p>
+
+<h2>二、切分与防泄漏</h2>
+<p>按 <code>news_id</code> 分组，用 <code>GroupShuffleSplit</code>（种子 42）切出锁死测试集 180 条，其余 720 条作开发集；开发集内部再按 <code>news_id</code> 做 5 折 <code>GroupKFold</code>。清单写入 <code>outputs/split_manifest.json</code>，重复运行只复用、不换题。如果当初随机打散，同一条标题或其近重复版本可能同时落在训练和测试两边，模型靠记事件就能拿高分，换条陌生新闻立刻露馅。</p>
+<p>TF-IDF 与标准化全部封在 <code>sklearn Pipeline</code> 内，只在各训练折拟合。最终模型档位和置信度阈值都只在开发集 5 折 OOF 上挑，锁死测试集定稿后只评一次。一键复现命令：<code>python run_eval.py</code>。</p>
+
+<h2>三、阶梯对照与完整指标</h2>
+<table>
+<tr><th>档位</th><th>特征</th><th class="num">开发集 5 折 Macro-F1</th><th class="num">锁死测试集 Macro-F1</th><th class="num">Accuracy</th></tr>
+<tr><td>最笨基线</td><td>全猜多数类</td><td class="num">0.1703 ± 0.0012</td><td class="num">0.1516</td><td class="num">0.2944</td></tr>
+<tr><td>仅格式上下文</td><td>24 项发布前结构特征，不看词义</td><td class="num">0.7971 ± 0.0294</td><td class="num">0.8077</td><td class="num">0.8111</td></tr>
+<tr><td>上下文 + 文本</td><td>结构特征 + char 2–4 gram TF-IDF + LR</td><td class="num">0.8768 ± 0.0248</td><td class="num">0.8869</td><td class="num">0.8889</td></tr>
+<tr><td><b>最终：仅文本</b></td><td>char 2–4 gram TF-IDF + LR</td><td class="num"><b>0.8886 ± 0.0250</b></td><td class="num"><b>0.9115</b></td><td class="num">0.9111</td></tr>
+</table>
+<p class="note">作业模板第二档写作「账号历史中位数、时段、内容形式或时长」，本任务输入只有单条标题，因此改为「仅格式上下文」。最终档位按开发集 5 折均分自动选定，不按测试集挑。加结构特征反而比仅文本低约 0.012，720 条小样本上长度、标点等信号已隐含在字符 n-gram 里，额外列可能带来重复信息与分布偏移；这是一个实测发现，不强行解释成必然规律。</p>
+
+<h3>最终方案各类 Precision / Recall / F1（含分子分母）</h3>
+<table>
+<tr><th>平台</th><th class="num">Precision</th><th class="num">Recall</th><th class="num">F1</th><th class="num">TP/(TP+FP)</th><th class="num">TP/(TP+FN)</th></tr>
+<tr><td>公众号</td><td class="num">0.8594</td><td class="num">0.9167</td><td class="num">0.8871</td><td class="num">55/64</td><td class="num">55/60</td></tr>
+<tr><td>微博</td><td class="num">0.9385</td><td class="num">0.9104</td><td class="num">0.9242</td><td class="num">61/65</td><td class="num">61/67</td></tr>
+<tr><td>小红书</td><td class="num">0.9412</td><td class="num">0.9057</td><td class="num">0.9231</td><td class="num">48/51</td><td class="num">48/53</td></tr>
+</table>
+
+<h3>锁死测试集混淆矩阵（具体条数）</h3>
+<table>
+<tr><th>真实＼预测</th><th class="num">公众号</th><th class="num">微博</th><th class="num">小红书</th></tr>
+<tr><td>公众号</td><td class="num">55</td><td class="num">4</td><td class="num">1</td></tr>
+<tr><td>微博</td><td class="num">4</td><td class="num">61</td><td class="num">2</td></tr>
+<tr><td>小红书</td><td class="num">5</td><td class="num">0</td><td class="num">48</td></tr>
+</table>
+<p>十六个误判里，十二个是小红书被判成公众号。这些标题大多不带 emoji、不带话题，又含「娱乐圈」「官宣」「盘点」等资讯词，写法确实和公众号很像。这件事说明模型学的是本次样本里的写法分布，不是平台官方规则。</p>
+
+<h3>阈值取舍与人工分流</h3>
+<p>对新媒体编辑，把标题判错平台意味着改稿返工和错过发布窗口，代价约为「交人工看一眼」的 3 倍。在开发集 OOF 概率上按 <code>代价 = 3 × 错判条数 + 1 × 转人工条数</code> 选最小置信度阈值，得到 <b>τ = 0.43</b>：开发集自动覆盖率 0.950，自动部分错判 62 条、转人工 36 条，代价 222.0；锁死测试集自动判定 176 条，准确率 0.9148，转人工 4 条。仅文本模型的 OOF 概率更两极化，所以最优阈值比中间档低；转人工条数少是代价模型下的真实结果，编辑仍可对自动结果拍板，模型不作自动发稿。</p>
+
+<h2>四、分组误差审计与错例</h2>
+<table>
+<tr><th>维度</th><th>子群体</th><th class="num">样本数</th><th class="num">误报率 FP</th><th class="num">漏报率 FN</th><th class="num">Macro-F1</th></tr>
+<tr><td>题材</td><td>娱乐</td><td class="num">128</td><td class="num">0.0534</td><td class="num">0.2205</td><td class="num">0.7634</td></tr>
+<tr><td>长度档</td><td>短（≤15 字）</td><td class="num">41</td><td class="num">0.0180</td><td class="num">0.0190</td><td class="num">0.9235</td></tr>
+<tr><td>长度档</td><td>中（16–25 字）</td><td class="num">85</td><td class="num">0.0645</td><td class="num">0.1340</td><td class="num">0.8625</td></tr>
+<tr><td>长度档</td><td>长（&gt;25 字）</td><td class="num">54</td><td class="num">0.0366</td><td class="num">0.0366</td><td class="num">0.6296</td></tr>
+<tr><td>#话题#</td><td>不带话题</td><td class="num">168</td><td class="num">0.0483</td><td class="num">0.0956</td><td class="num">0.9059</td></tr>
+<tr><td>#话题#</td><td>带话题</td><td class="num">12</td><td class="num">0.0000</td><td class="num">0.0000</td><td class="num">0.3333</td></tr>
+</table>
+<p>两个可核查的发现：娱乐题材的漏报率 0.2205 明显高于误报率 0.0534，热点词跨平台共用，造成系统性漏报；长标题（&gt;25 字）Macro-F1 只有 0.6296，长叙述句在三个平台的写法重叠最多。带话题只有 12 条、其余题材每组 1–9 条，样本太小，只作参考不下结论。完整 20 行见 <code>outputs/分组误差审计.csv</code>。</p>
+
+<div class="sec">
+<h3>错例清单（20 条，错因待人工逐条归类）</h3>
+<p><code>outputs/错例清单_待人工复核.csv</code> 共 20 条：锁死测试集误判 16 条，开发集 OOF 误判按置信度降序补足 4 条，「样本来源」列已明确区分，不把开发集样本冒充测试集结果。三条代表性错例及线索如下，错因分类留待人工复核确认：</p>
+<table>
+<tr><th>样本</th><th>真实→预测</th><th class="num">置信度</th><th>标题与线索</th></tr>
+<tr><td>XHS0027<br><span class="note">测试集</span></td><td>小红书→公众号</td><td class="num">0.713</td><td>我会陪着你们走完娱乐圈（11 字，无话题，无 emoji，含「娱乐圈」）</td></tr>
+<tr><td>W0079<br><span class="note">测试集</span></td><td>公众号→微博</td><td class="num">0.668</td><td>爱奇艺综艺《一年一度笑声大会》官宣全阵容（20 字，无话题，含「官宣」）</td></tr>
+<tr><td>XHS0016<br><span class="note">测试集</span></td><td>小红书→公众号</td><td class="num">0.654</td><td>贾玲确认录制《王牌》，导演吴彤亲自认证（19 字，无话题，无 emoji，资讯写法）</td></tr>
+</table>
+</div>
+
+<h2>五、20 条纯人工 vs 模型辅助盲测</h2>
+<div class="pending">
+<b>本节须现场实测后填写，不预填、不补编。</b><br>
+匿名样本已按平台分层、按新闻去重抽好：<code>outputs/blind_test_20_匿名样本.csv</code>（B01–B20，只给标题）。先不看模型建议，纯人工独立判断 20 条并逐条计时；再看模型建议重判，记录是否纠偏及原因；保留带时间戳的 Excel/表单截图或手写拍照于 <code>outputs/evidence/</code>。填写 <code>outputs/blind_test_打分记录模板.csv</code> 并另存为 <code>blind_test_20_已填写记录.csv</code>，运行 <code>python run_eval.py --blind-compare</code> 得到对比数字后补入下表。<br><br>
+纯人工准确率：[待现场实测]　平均耗时：[待填]　｜　模型辅助后准确率：[待现场实测]　平均耗时：[待填]<br>
+盲信偏差或人工纠偏案例（至少 1 例）：[待现场记录样本编号与原因]
+</div>
+
+<h2>六、边界清单与人工把关底线</h2>
+<ul>
+<li><b>没采到的混杂因素</b>：封面图、正文与配图、账号体量与历史风格、发布时段、投流预算、当期热点撞车、平台推荐机制变化。样本只含当前公开可见、未被删除或限流的标题，存在幸存者偏差。</li>
+<li><b>数据集自身限制</b>：三平台题材口径、时间窗和日期完整度不一致；900 个 <code>news_id</code> 互不配对，无法验证同稿跨平台改写的一致性；小样本上 5 折标准差约 0.025，不宜把 0.01 级差异当成稳定结论。</li>
+<li><b>诊断提示的边界</b>：工具里的「哪儿不像」「改投方向」来自训练集字数四分位、话题/emoji/口气比例和本条标题命中的 TF-IDF×系数片段，只描述与历史写法的偏离，不是因果规律，也不保证改完涨阅读。</li>
+<li><b>必须留给编辑人工拍板的底线</b>：事实核查、公共价值与伦理边界、是否触及平台规则、最终标题定稿。低置信度样本由阈值自动转人工复核，任何情况下都不自动发稿或删稿。</li>
+</ul>
+
+<h2>七、协作留痕与交付清单</h2>
+<p>仓库：<code>https://github.com/Mingxing-bigdata/headline-platform-classifier</code>（公开）。已建 Issue #1 数据（王茗馨）、#2 建模、#3 审计盲测、#4 答辩后修订，以及 wuli-01 的 Issue #6 与 PR #7（微博 300 条）。王茗馨的公众号 PR #5 与 PR #7 的互审意见、合入，以及小红书合规版 PR 为提交前待闭环项；答辩后按老师意见通过修订 PR 合入终版（截止 2027-01-01 18:00）。</p>
+<p class="note">提交压缩包前确认不含 API Key、Cookie、账号密码、个人隐私，以及小红书原始 xlsx（含 xsec_token 签名凭证）和 node_modules / .venv / 模型权重等无关大文件；模型权重 <code>outputs/model_bundle.joblib</code>（约 165 KB）可随包提供以便直接试跑小工具。</p>
+
+</body>
+</html>
