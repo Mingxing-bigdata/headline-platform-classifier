@@ -184,7 +184,7 @@ def main():
         print(f"[{tier:12s}] 开发集5折 Macro-F1={np.mean(fold_f1):.4f}±{np.std(fold_f1):.4f} "
               f"| 锁死测试集 Macro-F1={test_m['macro_f1']:.4f}")
 
-    final_tier = "context_text"
+    final_tier = "text_only"
     oof_p, oof_y, test_p = oof_store[final_tier]
     thr = choose_confidence_threshold(oof_p, oof_y)
     routed = apply_threshold(test_p, thr["tau"])
