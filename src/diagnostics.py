@@ -144,6 +144,32 @@ def rewrite_guide(title: str, target: str, stats: dict) -> dict:
     return {"steps": steps, "template": REWRITE_TEMPLATE.get(target, "")}
 
 
+def _hit_fragments(df: pd.DataFrame, model, pred: str, top_k: int = 6) -> list[str]:
+    """只看本条标题实际命中、且推高 pred 得分的词片段（TF-IDF × 模型系数）。
+
+    不返回全局高权词：答辩抽问「这条为什么判错」时，必须能对应到这条标题本身。
+    """
+    try:
+        pre = model.named_steps["pre"]
+        vec = pre.named_transformers_["text"]
+        clf = model.named_steps["clf"]
+        cls = list(clf.classes_)
+        if pred not in cls:
+            return []
+        names = vec.get_feature_names_out()
+        x_all = pre.transform(model.named_steps["feat"].transform(df))
+        try:
+            text_idx = pre.output_indices_["text"]
+        except Exception:
+            text_idx = slice(-len(names), None)
+        coef = clf.coef_[cls.index(pred)][text_idx]
+        contrib = np.asarray(x_all[:, text_idx].multiply(coef).todense()).ravel()
+        idx = np.argsort(contrib)[::-1]
+        return [str(names[i]) for i in idx[:top_k] if contrib[i] > 0]
+    except Exception:
+        return []
+
+
 def diagnose(title: str, bundle: dict) -> dict:
     """模型推断 + 风格偏离诊断 + 另两个平台的改稿方向。"""
     model = bundle["model"]
@@ -163,6 +189,7 @@ def diagnose(title: str, bundle: dict) -> dict:
     other = [p for p in labels if p != pred]
     compare = {p: style_gaps(feats, p, stats) for p in labels}
     hints = {p: rewrite_hints(p, stats) for p in other}
+    hits = _hit_fragments(df, model, pred)
 
     return {
         "title": str(title),
@@ -176,7 +203,7 @@ def diagnose(title: str, bundle: dict) -> dict:
         "fit_notes": gaps_pred if gaps_pred else ["与该类训练样本的常见写法基本吻合"],
         "style_gaps_by_platform": compare,
         "rewrite_hints": hints,
-        "top_fragments": stats.get("top_fragments", {}).get(pred, []),
+        "top_fragments": hits,
         "disclaimer": "提示只描述与历史写法的偏离，不构成因果结论；最终标题请编辑人工拍板。",
     }
 
@@ -195,6 +222,8 @@ def format_report(res: dict) -> str:
     for p, hints in res["rewrite_hints"].items():
         lines.append(f"改投 {p} 的方向：" + "；".join(hints))
     if res["top_fragments"]:
-        lines.append("推高该判断的高权标题片段（模型系数，非因果）：" + "、".join(res["top_fragments"][:8]))
+        lines.append("本条标题里推高该判断的片段（TF-IDF×系数，非因果）：" + "、".join(res["top_fragments"][:6]))
+    else:
+        lines.append("本条标题没有明显推高该判断的词片段，主要靠字数、标点等格式特征。")
     lines.append(res["disclaimer"])
     return "\n".join(lines)
