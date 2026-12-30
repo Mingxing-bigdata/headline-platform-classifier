@@ -79,6 +79,71 @@ def rewrite_hints(target: str, stats: dict) -> list[str]:
     return hints
 
 
+REWRITE_TEMPLATE = {
+    "公众号": "套用句式：【完整事实】+ 一个信息落点（为什么 / 背后 / 如何 / 有何不同？）",
+    "微博": "套用句式：#事件名# + 一句话说清事实（直给、不绕弯，21–27 字）",
+    "小红书": "套用句式：口语开头（谁懂啊 / 救命 / 姐妹们）+ 第一人称感受 + 1 个 emoji（11–19 字）",
+}
+
+
+def rewrite_guide(title: str, target: str, stats: dict) -> dict:
+    """「想改发到 target，要改哪儿」的白话清单：现在 / 平台常见 / 怎么改。"""
+    f = structural_features(str(title))
+    st = stats.get(target, {})
+    steps = []
+    if not st:
+        return {"steps": steps, "template": REWRITE_TEMPLATE.get(target, "")}
+
+    n = f["char_len"]
+    q25, q75 = st["char_len_q25"], st["char_len_q75"]
+    med = st["char_len_median"]
+    common = f"{_fmt(q25)}–{_fmt(q75)} 字（中位 {_fmt(med)}）"
+    if n > q75:
+        act = f"删掉修饰词，缩到 {_fmt(q75)} 字以内"
+    elif n < q25:
+        act = f"补一句事实（谁、做了什么、结果如何），拉到 {_fmt(q25)} 字以上"
+    else:
+        act = "合适，不用改"
+    steps.append({"项目": "字数", "现在": f"{n} 字", "平台常见": common, "怎么改": act})
+
+    hr = st.get("hashtag_rate", 0.0)
+    has = bool(f["has_hashtag"])
+    if hr <= 0.05 and has:
+        act = "删掉 #话题#"
+    elif hr >= 0.15 and not has:
+        act = f"可以加一个 #事件名# 话题（约 {hr * 100:.0f}% 的{target}标题带）"
+    elif hr >= 0.15 and has:
+        act = "已经带了，不用改"
+    else:
+        act = "不用加"
+    steps.append({"项目": "#话题#", "现在": "带了" if has else "没带",
+                  "平台常见": f"{hr * 100:.0f}% 带", "怎么改": act})
+
+    er = st.get("emoji_rate", 0.0)
+    has_e = bool(f["has_emoji"])
+    if er <= 0.05 and has_e:
+        act = "删掉 emoji"
+    elif er >= 0.15 and not has_e:
+        act = f"可以加 1 个贴题的 emoji（约 {er * 100:.0f}% 的{target}标题带）"
+    elif has_e:
+        act = "已经带了，不用改"
+    else:
+        act = "可加可不加"
+    steps.append({"项目": "emoji", "现在": f"{f['emoji_cnt']} 个" if has_e else "没带",
+                  "平台常见": f"{er * 100:.0f}% 带", "怎么改": act})
+
+    om = st.get("oral_mean", 0.0)
+    if om >= 0.08 and f["oral_cnt"] == 0:
+        act = "偏正式：可以加个口语词（谁懂啊 / 真的 / 绝了）"
+    elif om < 0.08 and f["oral_cnt"] > 0:
+        act = "少用口语词，改成书面说法"
+    else:
+        act = "差不多，不用改"
+    steps.append({"项目": "口气（口语词）", "现在": f"{f['oral_cnt']} 个口语词",
+                  "平台常见": f"平均 {_fmt(om)} 个", "怎么改": act})
+    return {"steps": steps, "template": REWRITE_TEMPLATE.get(target, "")}
+
+
 def diagnose(title: str, bundle: dict) -> dict:
     """模型推断 + 风格偏离诊断 + 另两个平台的改稿方向。"""
     model = bundle["model"]
